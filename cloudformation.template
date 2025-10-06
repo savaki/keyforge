@@ -1,0 +1,141 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: KeyForge - Automated secret rotation for AWS Secrets Manager
+
+Parameters:
+  SecretName:
+    Type: String
+    Description: Name of the secret to create and rotate
+    Default: keyforge-secret
+
+  RotationIntervalDays:
+    Type: Number
+    Description: Number of days between automatic rotations
+    Default: 7
+    MinValue: 1
+    MaxValue: 365
+
+  SecretType:
+    Type: String
+    Description: Type of secret to generate
+    Default: rand32
+    AllowedValues:
+      - rand32
+      - rand64
+      - rs256
+      - rs384
+      - rs512
+
+  MaxSecrets:
+    Type: Number
+    Description: Maximum number of secrets to keep in rotation history
+    Default: 5
+    MinValue: 1
+    MaxValue: 100
+
+  LambdaCodeBucket:
+    Type: String
+    Description: S3 bucket containing the Lambda deployment package
+
+  LambdaCodeKey:
+    Type: String
+    Description: S3 key for the Lambda deployment package
+    Default: keyforge-lambda.zip
+
+  OutputPrefix:
+    Type: String
+    Description: Optional prefix for output exports. If not provided, no outputs will be created.
+    Default: ''
+
+Conditions:
+  HasOutputPrefix: !Not [!Equals [!Ref OutputPrefix, '']]
+
+Resources:
+  RotationLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: SecretsManagerRotation
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:PutSecretValue
+                  - secretsmanager:UpdateSecretVersionStage
+                Resource: !Ref KeyForgeSecret
+
+  RotationLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-RotationLambda'
+      Code:
+        S3Bucket: !Ref LambdaCodeBucket
+        S3Key: !Ref LambdaCodeKey
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      Timeout: 60
+      MemorySize: 256
+      Role: !GetAtt RotationLambdaRole.Arn
+      Environment:
+        Variables:
+          SECRET_TYPE: !Ref SecretType
+          MAX_SECRETS: !Ref MaxSecrets
+
+  RotationLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RotationLambda
+      Action: lambda:InvokeFunction
+      Principal: secretsmanager.amazonaws.com
+      SourceArn: !Ref KeyForgeSecret
+
+  KeyForgeSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Ref SecretName
+      Description: !Sub 'Rotated secret managed by KeyForge (type: ${SecretType})'
+      SecretString: '[]'
+
+  SecretRotationSchedule:
+    Type: AWS::SecretsManager::RotationSchedule
+    DependsOn: RotationLambdaPermission
+    Properties:
+      SecretId: !Ref KeyForgeSecret
+      RotationLambdaARN: !GetAtt RotationLambda.Arn
+      RotationRules:
+        AutomaticallyAfterDays: !Ref RotationIntervalDays
+
+Outputs:
+  SecretArn:
+    Condition: HasOutputPrefix
+    Description: ARN of the created secret
+    Value: !Ref KeyForgeSecret
+    Export:
+      Name: !Sub '${OutputPrefix}-SecretArn'
+
+  SecretName:
+    Condition: HasOutputPrefix
+    Description: Name of the created secret
+    Value: !Ref SecretName
+    Export:
+      Name: !Sub '${OutputPrefix}-SecretName'
+
+  LambdaArn:
+    Condition: HasOutputPrefix
+    Description: ARN of the rotation Lambda function
+    Value: !GetAtt RotationLambda.Arn
+    Export:
+      Name: !Sub '${OutputPrefix}-LambdaArn'

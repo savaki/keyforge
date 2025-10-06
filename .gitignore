@@ -1,0 +1,51 @@
+# Binaries
+bootstrap
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test binary
+*.test
+
+# Output of the go coverage tool
+*.out
+*.cov
+
+# Go workspace file
+go.work
+go.work.sum
+
+# AWS Lambda deployment packages
+*.zip
+keyforge-lambda.zip
+
+# AWS SAM
+.aws-sam/
+packaged.yaml
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment variables
+.env
+.env.local
+
+# Temporary files
+tmp/
+temp/
+
+# ignore intellij
+.idea
+*.iml
+*.ipr
+*.iws
+
